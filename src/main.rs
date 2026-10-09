@@ -1,9 +1,9 @@
 use std::{fs, usize, vec};
 
+use rand::RngExt;
 use rand::SeedableRng;
 use rand::random_range;
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
 
 #[derive(Clone)]
 pub enum FormulaFormat {
@@ -219,23 +219,30 @@ impl Formula {
 
     pub fn add_eq_transform(&mut self, changes: usize) {
         for _ in 0..=changes {
-            let choice: usize = self.rng.gen_range(0..=3);
+            let choice: u32 = self.rng.random();
+
+            let choice = choice % 4;
 
             match choice {
                 0 => {
                     //demorgan
                     self.add_demorgan();
+                    // println!("added demorgan rule");
                 }
                 1 => {
                     self.add_double_negation();
                     //double negation
+                    // println!("added double negation");
                 }
 
                 2 => {
                     self.add_formula_tautology();
+
+                    // println!("added tautology");
                 } //add AND tautology
                 3.. => {
                     self.add_formula_contradiction();
+                    // println!("added contradiction");
                 } //add OR contradiction
             }
         }
@@ -321,12 +328,12 @@ impl Formula {
             .name
             .clone()
             .unwrap();
-        println!(
+        /* println!(
             "formula length is {} and index is {} formula_name is {} \n",
             self.formula.len(),
             index,
             formula_name
-        );
+        ); */
         let first_form_name = format!("g{}", self.form_size);
         let first_neg = SubFormula {
             name: Some(first_form_name.clone()),
@@ -466,26 +473,25 @@ impl Formula {
 fn generate_subformula(name: String) -> SubFormula {
     let mut to_return: SubFormula = SubFormula::new(name);
 
-    to_return.add_formula(FormulaFormat::XOR("v1".to_string(), "-v1".to_string()));
+    to_return.add_formula(FormulaFormat::XOR("v1".to_string(), "-v2".to_string()));
 
     to_return
 }
 
 fn generate_formulas() {
     //1. generate first formula
-    let seed = *b"00000000000000000000000000000000";
+    let seed = *b"00000000000000000000000000500000";
     let mut form: Formula = Formula::new(seed);
 
     let first_formula = generate_subformula("g0".into()); //TODO: make this more divers
     form.add_quant(SubFormula {
         name: Some("g0".into()),
-        formula: FormulaFormat::FORALL(vec!["v1".into()], None),
+        formula: FormulaFormat::EXISTS(vec!["v1".into(), "v2".into()], None),
     });
 
     form.add_formula(first_formula);
-    form.var_size += 1;
+    form.var_size += 2;
 
-    form.add_formula_tautology();
     println!("generated formula:\n\n {}", form.to_string());
     //2. get output adn save it
     fs::create_dir("build");
@@ -512,6 +518,7 @@ fn generate_formulas() {
         form.add_eq_transform(3);
 
         let output = execute_and_read(&mut form, format!("form{}.txt", counter + 1));
+        // println!("{:#?}",output);
         //4. compare with first output
         let result: String = String::from_utf8(output.stdout)
             .unwrap()
@@ -519,6 +526,7 @@ fn generate_formulas() {
             .last()
             .unwrap()
             .to_string();
+        println!("{}", result);
 
         if result == "SAT" {
             answer = true;
@@ -530,6 +538,8 @@ fn generate_formulas() {
     if answer != form.value {
         println!("error found in form{}.txt", counter);
         let output = execute_and_read(&mut form, format!("form{}.txt", counter));
+    } else {
+        println!("no error found")
     }
     //5. repeat step 3-4 until error found
 }
