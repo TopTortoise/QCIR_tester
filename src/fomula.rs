@@ -120,7 +120,7 @@ impl FormulaFormat {
 #[derive(Clone)]
 pub struct SubFormula {
     pub name: Option<String>,
-    formula: FormulaFormat,
+    pub formula: FormulaFormat,
 }
 
 impl SubFormula {
@@ -147,14 +147,14 @@ impl SubFormula {
 }
 
 pub struct Formula {
-    quant: Vec<SubFormula>,
-    output: FormulaFormat,
-    formula: Vec<SubFormula>,
+    pub quant: Vec<SubFormula>,
+    pub output: FormulaFormat,
+    pub formula: Vec<SubFormula>,
     pub var_size: usize,
-    form_size: usize,
-    prev_form: usize,
+    pub form_size: usize,
+    pub prev_form: usize,
     pub value: bool,
-    rng: StdRng,
+    pub rng: StdRng,
 }
 
 impl Formula {
@@ -167,6 +167,18 @@ impl Formula {
             form_size: 0,
             prev_form: 0,
             value: false,
+            rng: StdRng::from_seed(seed),
+        }
+    }
+    pub fn clone(&self, seed: [u8; 32]) -> Self {
+        Self {
+            quant: self.quant.clone(),
+            output: self.output.clone(),
+            formula: self.formula.clone(),
+            var_size: self.var_size,
+            form_size: self.form_size,
+            prev_form: self.prev_form,
+            value: self.value,
             rng: StdRng::from_seed(seed),
         }
     }
