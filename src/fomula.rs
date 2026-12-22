@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::usize;
 use std::vec;
 
 use rand::RngExt;
@@ -18,6 +20,18 @@ pub enum FormulaFormat {
 }
 
 impl FormulaFormat {
+    pub fn get_vars(&self) -> Vec<String> {
+        match self {
+            Self::XOR(a, b) => vec![a.to_string(), b.to_string()],
+            Self::ITE(a, b, c) => vec![a.to_string(), b.to_string(), c.to_string()],
+            Self::EXISTS(vars, _) | Self::FORALL(vars, _) | Self::AND(vars) | Self::OR(vars) => {
+                vars.iter()
+                    .map(|var| var.strip_prefix('-').unwrap_or(var).to_string())
+                    .collect::<Vec<String>>()
+            }
+            Self::OUTPUT(var) | FormulaFormat::VARIABLE(var) => vec![var.to_string()],
+        }
+    }
     pub fn to_string(&self) -> String {
         match self {
             Self::XOR(left, right) => {
@@ -116,6 +130,37 @@ impl FormulaFormat {
             FormulaFormat::EXISTS(_, _) | FormulaFormat::FORALL(_, _)
         )
     }
+
+    pub fn get_var_len(&self) -> usize {
+        match self {
+            Self::AND(vars) | Self::OR(vars) => {
+                let mut seen = HashSet::new();
+                vars.iter()
+                    .filter(|var| {
+                        let normalized = var.strip_prefix('-').unwrap_or(var.as_str());
+                        seen.insert(normalized)
+                    })
+                    .count()
+            }
+            Self::XOR(v1, v2) => {
+                let v1 = v1.strip_prefix('-').unwrap_or(v1);
+                let v2 = v2.strip_prefix('-').unwrap_or(v2);
+                if v1.eq(v2) { 1 } else { 2 }
+            }
+            Self::ITE(v1, v2, v3) => {
+                let v1 = v1.strip_prefix('-').unwrap_or(v1);
+                let v2 = v2.strip_prefix('-').unwrap_or(v2);
+                let v3 = v3.strip_prefix('-').unwrap_or(v3);
+                if v1.eq(v2) {
+                    if v1.eq(v3) { 1 } else { 2 }
+                } else {
+                    if v1.eq(v3) || v2.eq(v3) { 2 } else { 3 }
+                }
+            }
+            Self::VARIABLE(_) | Self::OUTPUT(_) => 1,
+            Self::EXISTS(vars, _) | Self::FORALL(vars, _) => vars.iter().count(),
+        }
+    }
 }
 #[derive(Clone)]
 pub struct SubFormula {
@@ -147,9 +192,11 @@ impl SubFormula {
 }
 
 pub struct Formula {
+    pub name : String,
     pub quant: Vec<SubFormula>,
     pub output: FormulaFormat,
     pub formula: Vec<SubFormula>,
+    pub wrong_formulas: Vec<String>,
     pub var_size: usize,
     pub form_size: usize,
     pub prev_form: usize,
@@ -160,9 +207,11 @@ pub struct Formula {
 impl Formula {
     pub fn new(seed: [u8; 32]) -> Self {
         Self {
+            name: String::new(),
             quant: vec![],
             output: FormulaFormat::OUTPUT("g0".to_string()),
             formula: vec![],
+            wrong_formulas: vec![],
             var_size: 0,
             form_size: 0,
             prev_form: 0,
@@ -172,9 +221,11 @@ impl Formula {
     }
     pub fn clone(&self, seed: [u8; 32]) -> Self {
         Self {
+            name: self.name.clone(),
             quant: self.quant.clone(),
             output: self.output.clone(),
             formula: self.formula.clone(),
+            wrong_formulas: self.wrong_formulas.clone(),
             var_size: self.var_size,
             form_size: self.form_size,
             prev_form: self.prev_form,
@@ -229,11 +280,11 @@ impl Formula {
         }
     } */
 
-    pub fn add_eq_transform(&mut self, changes: usize) {
+    pub fn add_eq_transform(&mut self, changes: usize, no_vars: usize) {
         for _ in 0..=changes {
             let choice: u32 = self.rng.random();
 
-            let choice = choice % 4;
+            let choice = choice % 5;
 
             match choice {
                 0 => {
@@ -248,14 +299,15 @@ impl Formula {
                 }
 
                 2 => {
-                    self.add_formula_tautology();
+                    self.add_formula_tautology(no_vars);
 
                     // println!("added tautology");
                 } //add AND tautology
-                3.. => {
-                    self.add_formula_contradiction();
+                3 => {
+                    self.add_formula_contradiction(no_vars);
                     // println!("added contradiction");
                 } //add OR contradiction
+                4.. => self.add_complex(),
             }
         }
     }
@@ -267,7 +319,7 @@ impl Formula {
             return;
         }
         while !matches!(form.formula, FormulaFormat::OR(_) | FormulaFormat::AND(_)) {
-            index = random_range(1..self.formula.len() - 1); //dont change first formula
+            index = self.rng.random_range(1..self.formula.len() - 1); //dont change first formula
             //
             form = self.formula.get(index).clone().unwrap()
         }
@@ -330,7 +382,7 @@ impl Formula {
         let index = if self.formula.len() <= 1 {
             0 as usize
         } else {
-            random_range(0..self.formula.len() - 1)
+            self.rng.random_range(0..self.formula.len() - 1)
         };
         let formula_name = self
             .formula
@@ -429,54 +481,120 @@ impl Formula {
         }
     }
 
-    pub fn add_formula_tautology(&mut self) {
+    pub fn add_complex(&mut self) {
         let var1 = format!("v{}", self.var_size + 1);
-        self.add_quant(SubFormula {
+        let var2 = format!("v{}", self.var_size + 2);
+        let q = SubFormula {
             name: None,
-            formula: FormulaFormat::FORALL(vec![var1.clone()], None),
-        });
-        let var2 = format!("-v{}", self.var_size + 1);
+            formula: FormulaFormat::FORALL(vec![var1.clone(), var2.clone()], None),
+        };
+        self.add_quant(q);
+        let form = FormulaFormat::XOR(var1, var2);
         let form_name = format!("g{}", self.form_size);
+        let neg_form_name = format!("-g{}", self.form_size);
         let prev_form_name = format!("g{}", self.prev_form);
+
         let formula: SubFormula = SubFormula {
             name: Some(form_name.clone()),
-            formula: FormulaFormat::OR(vec![var1, var2]),
+            formula: form,
         };
-        let or: SubFormula = SubFormula {
+
+        self.add_formula(formula);
+
+        let form = FormulaFormat::AND(vec![prev_form_name.clone(), form_name]);
+        let neg_form = FormulaFormat::AND(vec![prev_form_name, neg_form_name]);
+
+        let form_name_1 = format!("g{}", self.form_size);
+        let formula: SubFormula = SubFormula {
+            name: Some(form_name_1.clone()),
+            formula: form,
+        };
+        self.add_formula(formula);
+        let form_name_2 = format!("g{}", self.form_size);
+        let formula: SubFormula = SubFormula {
+            name: Some(form_name_2.clone()),
+            formula: neg_form,
+        };
+        self.add_formula(formula);
+        let form_name_3 = format!("g{}", self.form_size);
+        let formula: SubFormula = SubFormula {
+            name: Some(form_name_3.clone()),
+            formula: FormulaFormat::OR(vec![form_name_1, form_name_2]),
+        };
+        self.add_formula(formula);
+        self.var_size = self.var_size + 2;
+        self.prev_form = self.form_size - 1;
+    }
+
+    pub fn add_formula_tautology(&mut self, amount: usize) {
+        let no_vars = self.rng.random_range(1..amount);
+
+        let vars: Vec<String> = (1..=amount)
+            .map(|i| format!("v{}", self.var_size + i))
+            .collect();
+
+        let literals: Vec<String> = vars
+            .iter()
+            .flat_map(|var| [var.clone(), format!("-{var}")])
+            .collect();
+
+        self.add_quant(SubFormula {
+            name: None,
+            formula: FormulaFormat::FORALL(vars, None),
+        });
+
+        let form_name = format!("g{}", self.form_size);
+        let prev_form_name = format!("g{}", self.prev_form);
+
+        let formula = SubFormula {
+            name: Some(form_name.clone()),
+            formula: FormulaFormat::OR(literals),
+        };
+
+        let combined = SubFormula {
             name: Some(format!("g{}", self.form_size + 1)),
             formula: FormulaFormat::AND(vec![form_name, prev_form_name]),
         };
+
         self.add_formula(formula);
-        self.add_formula(or);
-        // self.formula.push(formula);
-        // self.formula.push(or);
-        self.var_size = self.var_size + 1;
-        // self.form_size = self.form_size + 2;
+        self.add_formula(combined);
+
+        self.var_size += amount;
         self.prev_form = self.form_size - 1;
-        // self.output = FormulaFormat::OUTPUT(format!("g{}", self.prev_form));
     }
 
-    pub fn add_formula_contradiction(&mut self) {
-        let var1 = format!("v{}", self.var_size + 1);
+    pub fn add_formula_contradiction(&mut self, amount: usize) {
+        let vars: Vec<String> = (1..=amount)
+            .map(|i| format!("v{}", self.var_size + i))
+            .collect();
+
+        let literals: Vec<String> = vars
+            .iter()
+            .flat_map(|var| [var.clone(), format!("-{var}")])
+            .collect();
+
         self.add_quant(SubFormula {
             name: None,
-            formula: FormulaFormat::EXISTS(vec![var1.clone()], None),
+            formula: FormulaFormat::EXISTS(vars, None),
         });
-        let var2 = format!("-v{}", self.var_size + 1);
+
         let form_name = format!("g{}", self.form_size);
         let prev_form_name = format!("g{}", self.prev_form);
-        let formula: SubFormula = SubFormula {
+
+        let formula = SubFormula {
             name: Some(form_name.clone()),
-            formula: FormulaFormat::AND(vec![var1, var2]),
+            formula: FormulaFormat::AND(literals),
         };
-        let or: SubFormula = SubFormula {
+
+        let or = SubFormula {
             name: Some(format!("g{}", self.form_size + 1)),
             formula: FormulaFormat::OR(vec![form_name, prev_form_name]),
         };
+
         self.add_formula(formula);
         self.add_formula(or);
-        self.var_size = self.var_size + 1;
-        // self.form_size = self.form_size + 2;
+
+        self.var_size += amount;
         self.prev_form = self.form_size - 1;
         self.output = FormulaFormat::OUTPUT(format!("g{}", self.prev_form));
     }
