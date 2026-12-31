@@ -246,9 +246,9 @@ fn generate_formulas(
         });
 
     println!(
-        " OR statements: {or_count}\n AND statements: {and_count}\n XOR statements: {xor_count}\n ITE statements: {ite_count} \n"
+        "\tOR statements: {or_count}\n\tAND statements: {and_count}\n\tXOR statements: {xor_count}\n\tITE statements: {ite_count} \n"
     );
-    println!("coverage formulas (total - wrong)/(total): {}/{total_exe} ({:.1}%)",total_exe-wrong_count, (total_exe-wrong_count)/total_exe * 100);
+    println!("pass rate (total - wrong)/(total): {}/{total_exe} ({:.1}%)",total_exe-wrong_count, (total_exe-wrong_count)/total_exe * 100);
     println!("issue density (wrong formulas)/(total formulas): {}/{total_exe} ({:.1}%)",wrong_count, (wrong_count)/total_exe * 100);
 
     if wrong_count > 0 {
@@ -268,7 +268,7 @@ pub fn execute_and_read(form: &mut Formula, file: String) -> Result<Output, Box<
         file_p.write_all(form.to_string().as_bytes())?;
     }
 
-    let output = Command::new("./qute/qute").arg(&path).output()?;
+    let output = Command::new("qute").arg(&path).output()?;
 
     Ok(output)
 }
